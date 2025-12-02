@@ -1,0 +1,88 @@
+---
+title: "Upload_Tokanize"
+format: html
+---
+
+## Unload all of the .json files
+
+```{r}
+library(jsonlite)
+library(tidyverse)
+library(tidytext)
+
+trainSet <- read_file("train.json") |>
+  fromJSON()
+testSet <- read_file("test.json") |>
+  fromJSON()
+
+trainSet_tokenized <- trainSet |>
+  unnest(ingredients)
+testSet_tokenized <- testSet |>
+  unnest(ingredients)
+```
+
+## Create a catalog of the top three cuisines that each ingredient shows up in
+
+```{r}
+unique_ingredients <- trainSet_tokenized |>
+  group_by(cuisine, ingredients) |>
+  summarise(count = n())
+
+most_common_cuisine <- unique_ingredients |>
+  group_by(ingredients) |>
+  mutate(rank = row_number(desc(count))) %>%   # rank 1 = highest value
+  filter(rank <= 3) %>%                     # keep top 3
+  arrange(ingredients, rank)
+
+ingredient_rank_catalog <- most_common_cuisine |>
+  select(-count) |>
+  pivot_wider(names_from = rank, values_from = cuisine, names_glue = "cuisine_{rank}")
+```
+
+## Merge these new features in
+
+```{r}
+final_train <- trainSet_tokenized |>
+  left_join(ingredient_rank_catalog, by="ingredients")
+final_test <- testSet_tokenized |>
+  left_join(ingredient_rank_catalog, by="ingredients")
+```
+
+## Make predictions using a random forest TODO modify this code to make predicitons by group, maybe by calculating the top three cuisines for each recipe or something like that, how many cuisines do we have? Maybe we could do a column for each cuisine, and the value as the number of times that it came up or something like that
+
+```{r}
+## Fit a penalized regression model
+      my_recipe <- recipe(Weekly_Sales ~ ., data = dept_train) %>%
+        step_mutate(Holiday = as.integer(IsHoliday)) %>%
+        step_date(Date, features=c("month","year")) %>%
+        step_rm(Date, Store, Dept, IsHoliday) |>
+        step_mutate(Holiday = case_when(
+          Date_month == "Feb" & Holiday == 1 ~ "Superbowl",
+          Date_month == "Sep" & Holiday == 1 ~ "Labor Day",
+          Date_month == "Nov" & Holiday == 1 ~ "Thanksgiving",
+          Date_month == "Dec" & Holiday == 1 ~ "Christmas"
+        ))
+        
+      prepped_recipe <- prep(my_recipe)
+      tst <- bake(prepped_recipe, new_data=dept_test)
+      
+      my_model <- rand_forest(mtry=3,
+                              trees=100,
+                              min_n=5) %>%
+        set_engine("ranger") %>%
+        set_mode("regression")
+      
+      my_wf <- workflow() %>%
+        add_recipe(my_recipe) %>%
+        add_model(my_model) %>%
+        fit(dept_train)
+
+      preds <- dept_test %>%
+        transmute(Id=paste(Store, Dept, Date, sep="_"),
+                  Weekly_Sales=predict(my_wf, new_data = .) %>%
+                    pull(.pred))
+```
+
+
+
+
